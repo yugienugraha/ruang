@@ -28,17 +28,19 @@ app.use('/api', (_request, response, next) => {
 const startedAt = new Date().toISOString()
 app.get('/api/health', (_request, response) => { response.json({ ok: true, apiVersion: API_VERSION, startedAt }) })
 
+// Optional access code (off by default): locks every other /api route until it is entered.
+installAccess(app)
+// Optional profile lock (off by default): a PIN withholds the private data of chosen agents.
+const privacyOf = installProfileLock(app)
+
 // The team structure a human declared in crew.json, matched against the profiles Hermes reports.
+// Registered after the access code on purpose: installAccess locks every /api route that already
+// exists, so a route mounted before it would answer without the code.
 app.get('/api/crew', async (_request, response) => {
   const runtime = await getSnapshot()
   const profiles = runtime.profiles.availability === 'available' ? runtime.profiles.data.map((profile) => profile.name) : []
   response.json(resolveCrew(profiles))
 })
-
-// Optional access code (off by default): locks every other /api route until it is entered.
-installAccess(app)
-// Optional profile lock (off by default): a PIN withholds the private data of chosen agents.
-const privacyOf = installProfileLock(app)
 
 // `?fresh=1` (manual refresh) drops every cached snapshot so the read hits the CLI again;
 // plain polls are served from cache immediately while a stale entry revalidates in the background.
