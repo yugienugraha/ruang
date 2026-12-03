@@ -66,6 +66,6 @@ export function Stats({ dashboard, pending = false, onNavigate }: { dashboard: D
         </dl>
       </article>
     </section>
-    <p className="card-note">Live reads from Hermes and OpenCode, cached server-side for 10 seconds and refreshed automatically.</p>
+    <p className="card-note">Live reads from Hermes and OpenCode, cached server-side for 45 seconds and refreshed automatically.</p>
   </div>
 }

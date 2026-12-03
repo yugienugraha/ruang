@@ -7,8 +7,9 @@ import { installAccess } from './access.js'
 import { redactActivity, redactCalendar, redactDashboard, redactLogs, redactMemory, redactOffice, redactTasks, redactUsage } from './privacy.js'
 import { installProfileLock, isHidden, type Privacy } from './profile-lock.js'
 import { API_VERSION } from './api-version.js'
+import { resolveCrew } from './crew.js'
 import { collectMemory } from './memory.js'
-import { getActivity, getCalendar, getChannels, getCommandLog, getDashboard, getKnowledge, getLogs, getOffice, getSnapshot, getTaskBoard, getTaskDetail, getUsage } from './mission-control.js'
+import { clearCaches, getActivity, getCalendar, getChannels, getCommandLog, getDashboard, getKnowledge, getLogs, getOffice, getSnapshot, getTaskBoard, getTaskDetail, getUsage } from './mission-control.js'
 
 const HOST = '127.0.0.1'
 // MISSION_CONTROL_PORT is the pre-rename name, still honoured.
@@ -27,14 +28,20 @@ app.use('/api', (_request, response, next) => {
 const startedAt = new Date().toISOString()
 app.get('/api/health', (_request, response) => { response.json({ ok: true, apiVersion: API_VERSION, startedAt }) })
 
+// The team structure a human declared in crew.json, matched against the profiles Hermes reports.
+app.get('/api/crew', async (_request, response) => {
+  const runtime = await getSnapshot()
+  const profiles = runtime.profiles.availability === 'available' ? runtime.profiles.data.map((profile) => profile.name) : []
+  response.json(resolveCrew(profiles))
+})
+
 // Optional access code (off by default): locks every other /api route until it is entered.
 installAccess(app)
 // Optional profile lock (off by default): a PIN withholds the private data of chosen agents.
 const privacyOf = installProfileLock(app)
 
-// `?fresh=1` (manual refresh) bypasses the 10s cache for anything older than 2s.
-const FRESH_WINDOW_MS = 8_000
-// Every snapshot is shared and cached; the private data of locked agents is withheld per request.
+// `?fresh=1` (manual refresh) drops every cached snapshot so the read hits the CLI again;
+// plain polls are served from cache immediately while a stale entry revalidates in the background.
 const routes: Record<string, (now: number, privacy: Privacy) => Promise<unknown> | unknown> = {
   '/api/runtime': getSnapshot,
   '/api/dashboard': async (now, privacy) => redactDashboard(await getDashboard(now), privacy),
@@ -49,14 +56,14 @@ const routes: Record<string, (now: number, privacy: Privacy) => Promise<unknown>
 }
 for (const [path, handler] of Object.entries(routes)) {
   app.get(path, async (request, response) => {
-    const now = Date.now() + (request.query.fresh === '1' ? FRESH_WINDOW_MS : 0)
-    response.json(await handler(now, await privacyOf(request)))
+    if (request.query.fresh === '1') clearCaches()
+    response.json(await handler(Date.now(), await privacyOf(request)))
   })
 }
 const locked = (response: Response, agent: string) => response.status(423).json({ error: `🔒 ${agent} is locked. Enter the PIN to see it.`, locked: 'profile', agent })
 app.get('/api/usage', async (request, response) => {
-  const now = Date.now() + (request.query.fresh === '1' ? FRESH_WINDOW_MS : 0)
-  response.json(redactUsage(await getUsage(Number(request.query.days) || 7, now), await privacyOf(request)))
+  if (request.query.fresh === '1') clearCaches()
+  response.json(redactUsage(await getUsage(Number(request.query.days) || 7, Date.now()), await privacyOf(request)))
 })
 app.get('/api/tasks/:id', async (request, response) => {
   const board = typeof request.query.board === 'string' && request.query.board ? request.query.board : undefined
@@ -124,4 +131,9 @@ app.use((error: unknown, _request: Request, response: Response, _next: NextFunct
   response.status(500).json({ error: 'Internal error' })
 })
 
-app.listen(PORT, HOST, () => console.log(`Ruang listening on http://${HOST}:${PORT}${existsSync(distDirectory) ? ' (serving built UI)' : ' (API only; run the Vite dev server for the UI)'}`))
+app.listen(PORT, HOST, () => {
+  console.log(`Ruang listening on http://${HOST}:${PORT}${existsSync(distDirectory) ? ' (serving built UI)' : ' (API only; run the Vite dev server for the UI)'}`)
+  // Warm every snapshot in the background so the first page load is served from memory
+  // instead of waiting on a dozen Hermes CLI reads.
+  void getDashboard().then(() => console.log('Snapshot cache warm.')).catch((error) => console.error('Cache warm-up failed:', error instanceof Error ? error.message : error))
+})

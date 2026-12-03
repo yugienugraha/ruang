@@ -2,9 +2,9 @@ import { execFile as execFileCallback } from 'node:child_process'
 import { promisify } from 'node:util'
 
 const execFile = promisify(execFileCallback)
-const CACHE_MS = 10_000
+const CACHE_MS = 45_000
 const INSIGHTS_CACHE_MS = 60_000
-const COMMAND_TIMEOUT_MS = 8_000
+const COMMAND_TIMEOUT_MS = 90_000
 const COMMAND_LOG_LIMIT = 100
 const LOG_TAIL_LINES = 200
 
@@ -241,7 +241,7 @@ const CRON_FIELD = /^\s{2,}(Name|Schedule|Repeat|Next run|Overdue|Last run):\s*(
 
 export function parseCronJobs(output: string): ScheduledJob[] {
   const clean = stripAnsi(output)
-  if (/^\s*No scheduled jobs\./im.test(clean)) return []
+  if (/^\s*No scheduled jobs\b/im.test(clean)) return []
   const jobs: ScheduledJob[] = []
   let current: (Partial<ScheduledJob> & { id: string; status: string }) | undefined
   const flush = () => {
@@ -450,9 +450,25 @@ function describeFailure(error: unknown): CommandError {
   return new CommandError('Read command was unavailable.', 'COMMAND_FAILED', stdout)
 }
 
+// Hermes CLI reads are heavy (a Python start plus skills on every call), so a page
+// that fans out to a dozen of them at once would make every one of them slower.
+// Reads queue behind this cap instead; cached snapshots keep the UI responsive.
+const MAX_CONCURRENT_READS = 3
+let activeReads = 0
+const readWaiters: Array<() => void> = []
+async function acquireReadSlot(): Promise<void> {
+  if (activeReads >= MAX_CONCURRENT_READS) await new Promise<void>((resolve) => readWaiters.push(resolve))
+  activeReads += 1
+}
+function releaseReadSlot(): void {
+  activeReads -= 1
+  readWaiters.shift()?.()
+}
+
 async function systemRun(file: string, args: string[], options: RunOptions = {}): Promise<string> {
   const started = Date.now()
   const command = [file, ...args].join(' ')
+  await acquireReadSlot()
   try {
     const { stdout } = await execFile(file, args, {
       timeout: COMMAND_TIMEOUT_MS,
@@ -466,6 +482,8 @@ async function systemRun(file: string, args: string[], options: RunOptions = {})
     const benign = options.benign?.test(failure.stdout) ?? false
     recordCommand({ command, ok: benign, durationMs: Date.now() - started, at: new Date(started).toISOString(), ...(benign ? {} : { error: failure.message }) })
     throw failure
+  } finally {
+    releaseReadSlot()
   }
 }
 
@@ -550,9 +568,9 @@ export async function collectTaskBoard(run: Run = systemRun): Promise<TaskBoardS
  * `hermes profile list` is read with `hermes -p <profile> cron list --all` and its jobs are
  * tagged with the profile. If the profile list cannot be read, the active profile is read as before.
  */
-export async function collectCalendar(run: Run = systemRun): Promise<CalendarSnapshot> {
+export async function collectCalendar(run: Run = systemRun, knownProfiles?: Source<Profile[]>): Promise<CalendarSnapshot> {
   const fetchedAt = new Date().toISOString()
-  const profiles = await read(run, 'hermes', ['profile', 'list'], parseProfiles, [])
+  const profiles = knownProfiles ?? await read(run, 'hermes', ['profile', 'list'], parseProfiles, [])
   const names = profiles.availability === 'available' ? profiles.data.map((profile) => profile.name).filter((name) => PROFILE_NAME.test(name)) : []
   if (names.length === 0) return { jobs: await read(run, 'hermes', ['cron', 'list', '--all'], parseCronJobs, []), fetchedAt }
   const results = await Promise.all(names.map((name) => read(run, 'hermes', ['-p', name, 'cron', 'list', '--all'], parseCronJobs, [])))
@@ -980,22 +998,30 @@ export function buildDashboard(parts: { runtime: RuntimeSnapshot; board: TaskBoa
 // Cached accessors. Concurrent callers share one in-flight read per source.
 
 function cachedSource<T>(collect: () => Promise<T>, ttl = CACHE_MS) {
+  // Stale-while-revalidate: once an entry exists we always serve it
+  // immediately and refresh in the background, so concurrent dashboard polls
+  // never pile up waiting on a slow CLI run. `forceFresh` bypasses this and
+  // awaits a fresh read — used only by the manual `?fresh=1` refresh.
   let entry: { value: T; expires: number } | undefined
   let inflight: Promise<T> | undefined
-  const get = (now = Date.now()): Promise<T> => {
-    if (entry && entry.expires > now) return Promise.resolve(entry.value)
+  const refresh = (): Promise<T> => {
     inflight ??= collect().then((value) => {
       entry = { value, expires: Date.now() + ttl }
       return value
     }).finally(() => { inflight = undefined })
     return inflight
   }
-  return Object.assign(get, { clear: () => { entry = undefined } })
+  const get = (now = Date.now(), forceFresh = false): Promise<T> => {
+    if (entry && entry.expires > now && !forceFresh) return Promise.resolve(entry.value)
+    if (entry && !forceFresh) { void refresh().catch(() => {}); return Promise.resolve(entry.value) }
+    return refresh()
+  }
+  return Object.assign(get, { clear: () => { entry = undefined; inflight = undefined } })
 }
 
 const runtimeSource = cachedSource(() => collectSnapshot())
 const taskBoardSource = cachedSource(() => collectTaskBoard())
-const calendarSource = cachedSource(() => collectCalendar())
+const calendarSource = cachedSource(async () => collectCalendar(undefined, (await getSnapshot()).profiles))
 const activitySource = cachedSource(() => collectActivity())
 const knowledgeSource = cachedSource(() => collectKnowledge())
 const channelSource = cachedSource(() => collectChannels())
@@ -1013,6 +1039,19 @@ const agentActivitySource = cachedSource(async () => {
 
 export function getSnapshot(now = Date.now()): Promise<RuntimeSnapshot> { return runtimeSource(now) }
 export function clearSnapshotCache(): void { runtimeSource.clear() }
+
+/** Drop every cached snapshot so the next read hits the CLI again (manual refresh). */
+export function clearCaches(): void {
+  runtimeSource.clear()
+  taskBoardSource.clear()
+  calendarSource.clear()
+  activitySource.clear()
+  knowledgeSource.clear()
+  channelSource.clear()
+  logsSource.clear()
+  agentActivitySource.clear()
+  usageSources.forEach((source) => source.clear())
+}
 export function getTaskBoard(now = Date.now()): Promise<TaskBoardSnapshot> { return taskBoardSource(now) }
 export function getCalendar(now = Date.now()): Promise<CalendarSnapshot> { return calendarSource(now) }
 export function getActivity(now = Date.now()): Promise<ActivitySnapshot> { return activitySource(now) }

@@ -40,6 +40,22 @@ export interface OfficeStation {
   freshness: string
 }
 export interface OfficeSummary { declared: number; active: number; idle: number; offline: number; unknown: number; gatewaysReachable: number; gatewaysDeclared: number }
+export interface CrewMember {
+  profile: string
+  role: string
+  exists: boolean
+  reportsTo?: string
+  responsibility?: string
+}
+
+export interface CrewSnapshot {
+  members: CrewMember[]
+  unmapped: string[]
+  missing: string[]
+  unconfigured: boolean
+  fetchedAt: string
+}
+
 export interface OfficeSnapshot { stations: OfficeStation[]; summary: OfficeSummary; fetchedAt: string }
 export interface UsageInsights {
   days: number

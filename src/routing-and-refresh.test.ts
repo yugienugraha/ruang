@@ -4,12 +4,12 @@ import { mergeRefresh } from './request-state.ts'
 import { navigation, pageFromHash, pageSlug } from './routes.ts'
 
 describe('hash routing', () => {
-  it('round-trips every page and falls back to the Office home', () => {
+  it('round-trips every page and falls back to the Dashboard home', () => {
     for (const page of navigation) expect(pageFromHash(`#/${pageSlug(page)}`)).toBe(page)
     expect(pageFromHash('#/task-board')).toBe('Task Board')
-    expect(pageFromHash('#dashboard')).toBe('Office')
-    expect(pageFromHash('')).toBe('Office')
-    expect(pageFromHash('#/nope')).toBe('Office')
+    expect(pageFromHash('#dashboard')).toBe('Dashboard')
+    expect(pageFromHash('')).toBe('Dashboard')
+    expect(pageFromHash('#/nope')).toBe('Dashboard')
     expect(navigation).toContain('Logs')
     expect(pageFromHash('#/knowledge')).toBe('Memory')
     expect(pageFromHash('#/folders/coder')).toBe('Folders')

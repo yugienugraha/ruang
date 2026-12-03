@@ -801,3 +801,10 @@ aside.office-panel { background: color-mix(in srgb, var(--surface) 96%, transpar
 .lock-agent { border: 1px solid var(--c-3a463c); border-radius: 4px; cursor: pointer; font-size: 13px; padding: 6px 10px; }
 .lock-agent.active { border-color: var(--accent); color: var(--text); }
 .lock-agent input { accent-color: var(--accent); }
+
+/* Dashboard: the declared crew structure above the operations tiles. */
+.crew-card { margin-bottom: 18px; }
+.crew-roles { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin-top: 18px; }
+.crew-roles dt { margin-bottom: 4px; }
+.crew-roles dd { color: var(--c-cbd1c9); font-size: 13px; line-height: 1.45; }
+.chain span.muted { color: var(--c-6c776e); }

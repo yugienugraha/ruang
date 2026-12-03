@@ -28,9 +28,9 @@ function webglAvailable(): boolean {
   }
 }
 
-/** 3D unless the viewer chose 2D before (or the browser has no WebGL, handled by the caller). */
+/** 2D by default; 3D only when the viewer chose it before. */
 function storedView(): OfficeView {
-  try { return window.localStorage.getItem('mc.officeView') === '2d' ? '2d' : '3d' } catch { return '3d' }
+  try { return window.localStorage.getItem('mc.officeView') === '3d' ? '3d' : '2d' } catch { return '2d' }
 }
 
 type PanelTab = 'Crew' | 'Stats' | 'Activity'

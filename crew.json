@@ -1,0 +1,21 @@
+{
+  "members": [
+    {
+      "profile": "default",
+      "role": "Agen Utama",
+      "responsibility": "Menjaga tujuan keseluruhan, memecah pekerjaan, dan mengoordinasikan crew."
+    },
+    {
+      "profile": "lead",
+      "role": "Insinyur Utama",
+      "reportsTo": "default",
+      "responsibility": "Spesifikasi produk dan teknik, kriteria penerimaan, rencana implementasi, review hasil."
+    },
+    {
+      "profile": "coder",
+      "role": "Penulis Kode",
+      "reportsTo": "lead",
+      "responsibility": "Eksekusi kode tingkat repositori: bangun, jalankan, uji, perbaiki."
+    }
+  ]
+}
