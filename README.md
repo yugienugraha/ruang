@@ -32,6 +32,38 @@ Everything goes into `~/.local/share/ruang`, plus the `ruang` command in `~/.loc
 
 **With your own Node.js 20+:** download `ruang.tgz` from the [latest release](https://github.com/yugienugraha/ruang/releases/latest) and run `npm install -g ./ruang.tgz`. Once the package is on npm this becomes `npm install -g ruang` (or `npx ruang`).
 
+### Autostart on Windows login
+
+On Windows 10/11 Ruang can start automatically when you log in, instead of running `node bin/ruang.js` by hand. The helpers live in `scripts\autostart`: a logon Scheduled Task runs a hidden PowerShell launcher, so no console window opens.
+
+Enable it (from the repository root):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\autostart\install-autostart.ps1
+```
+
+Start it now without logging out:
+
+```cmd
+schtasks /run /tn "Ruang Server"
+```
+
+Verify with `curl http://127.0.0.1:3001/api/health` (expect `{"ok":true,...}`). The launcher is idempotent: if the server is already healthy it logs a skip instead of starting a second copy. Logs go to `logs\autostart.log` and `logs\ruang-server.log`.
+
+Disable autostart (undo):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\autostart\uninstall-autostart.ps1
+```
+
+Stop a running server (find its PID first):
+
+```powershell
+Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%bin/ruang.js%'" | Select-Object ProcessId
+# then:
+taskkill /PID <ProcessId> /F
+```
+
 ## Development
 
 Requires Node.js 20+ and `hermes` on the `PATH` of the shell that starts the server.
@@ -47,7 +79,7 @@ Production from a checkout (single process, serves the built UI and the API):
 
 ```bash
 npm run build      # builds the UI into dist/ and the server into build/server/
-npm start          # open http://127.0.0.1:3001
+node bin/ruang.js  # or `npm start`; open http://127.0.0.1:3001
 ```
 
 Checks: `npm run lint`, `npm test`, `npm run build`.
@@ -55,6 +87,37 @@ Checks: `npm run lint`, `npm test`, `npm run build`.
 **After pulling new code** run `npm install && npm run build` and restart `npm start` (a running `npm start` keeps serving the old API; `npm run dev` restarts the API by itself). The UI checks `/api/health` and shows a *Restart needed* banner when the server is older than the page. Set `RUANG_PORT` (or pass `--port`) to change the port. The server binds to `127.0.0.1` only. The older `MISSION_CONTROL_*` settings still work.
 
 **Releasing:** bump the version and push the tag, for example `npm version 0.2.1 && git push origin main --follow-tags`. The *Release* workflow then lints, tests, builds and attaches `ruang.tgz` to a GitHub release, which the installer picks up. To also publish to npm, add an `NPM_TOKEN` repository secret.
+
+## Crew
+
+The crew is declared by hand in [`crew.json`](crew.json) at the project root. Hermes itself only knows profiles, not a team's structure, so `crew.json` is the one place a human decides what each profile is for. Nothing in it writes to Hermes.
+
+The default crew in this repository:
+
+| Profile | Role | Reports to | Responsibility |
+|---|---|---|---|
+| `default` | Agen Utama | — | Keeps the overall goal, breaks the work down and coordinates the crew. |
+| `lead` | Insinyur Utama | `default` | Product and technical specification, acceptance criteria, implementation plan, review of results. |
+| `coder` | Penulis Kode | `lead` | Repository-level code execution: build, run, test, fix. |
+
+`/api/crew` reads `crew.json` and cross-checks every declared profile against `hermes profile list`:
+
+- a member whose profile exists in Hermes is shown as present;
+- a profile declared in `crew.json` but not created in Hermes is reported as **missing**;
+- a profile that exists in Hermes but is not named in `crew.json` is reported as **unmapped**.
+
+The Crew tab in the Office and the crew snapshot on the dashboard use this endpoint. Profiles and roles are read-only; edit `crew.json` to change them.
+
+## Board
+
+This project uses the Hermes Kanban board `ruang` for its own work; Ruang's Task Board page reads that board along with every other board on the machine:
+
+```bash
+hermes kanban --board ruang list
+hermes kanban --board ruang show <id>
+```
+
+The board follows the standard Hermes Kanban pipeline: `triage` → `todo` → `scheduled` → `ready` → `running` → `blocked` → `review` → `done`. The dispatcher takes tasks from `ready`, spawns the assigned profile in the task's workspace, and moves the card to `running`; a finished worker hands the card to `review` or `done` with a structured summary. Blocked cards wait for a human, and cards with unfinished parents stay in `todo` until those parents are done.
 
 ## Pages
 
